@@ -2,9 +2,9 @@ import 'product.dart';
 
 enum PaymentStatus {
   pending,
+  waitingVerification,
   paid,
-  failed,
-  refunded,
+  rejected,
 }
 
 extension PaymentStatusX on PaymentStatus {
@@ -12,38 +12,41 @@ extension PaymentStatusX on PaymentStatus {
     switch (this) {
       case PaymentStatus.pending:
         return 'pending';
+      case PaymentStatus.waitingVerification:
+        return 'waiting_verification';
       case PaymentStatus.paid:
         return 'paid';
-      case PaymentStatus.failed:
-        return 'failed';
-      case PaymentStatus.refunded:
-        return 'refunded';
+      case PaymentStatus.rejected:
+        return 'rejected';
     }
   }
 
   String get label {
     switch (this) {
       case PaymentStatus.pending:
-        return 'Belum Lunas (Pending)';
+        return 'Menunggu Pembayaran';
+      case PaymentStatus.waitingVerification:
+        return 'Menunggu Verifikasi';
       case PaymentStatus.paid:
         return 'Lunas';
-      case PaymentStatus.failed:
-        return 'Pembayaran Gagal';
-      case PaymentStatus.refunded:
-        return 'Dana Dikembalikan';
+      case PaymentStatus.rejected:
+        return 'Bukti Ditolak';
     }
   }
 
   static PaymentStatus fromString(String? raw) {
     switch ((raw ?? '').toLowerCase()) {
+      case 'waiting_verification':
+      case 'waiting':
+      case 'verifying':
+        return PaymentStatus.waitingVerification;
       case 'paid':
       case 'settled':
         return PaymentStatus.paid;
+      case 'rejected':
       case 'failed':
       case 'expired':
-        return PaymentStatus.failed;
-      case 'refunded':
-        return PaymentStatus.refunded;
+        return PaymentStatus.rejected;
       default:
         return PaymentStatus.pending;
     }
@@ -208,6 +211,7 @@ class RentalOrder {
     this.estimatedRidgeCost,
     this.pickupMethod = 'Ambil di Basecamp Rentify',
     this.paymentMethod = 'QRIS',
+    this.paymentProofPath,
     this.paymentReference,
     this.notes,
   });
@@ -227,10 +231,19 @@ class RentalOrder {
   final List<RentalOrderItem> items;
   final String pickupMethod;
   final String paymentMethod;
+  final String? paymentProofPath;
   final String? paymentReference;
   final String? notes;
 
   double get effectiveSubtotal => subtotal ?? (totalPrice + discount);
+
+  bool get isQris => paymentMethod.toLowerCase().contains('qris');
+
+  bool get canUploadPaymentProof =>
+      isQris &&
+      status != RentalStatus.cancelled &&
+      (paymentStatus == PaymentStatus.pending ||
+          paymentStatus == PaymentStatus.rejected);
 
   int get durationDays {
     final s = DateTime(startDate.year, startDate.month, startDate.day);
@@ -256,6 +269,7 @@ class RentalOrder {
   RentalOrder copyWith({
     RentalStatus? status,
     PaymentStatus? paymentStatus,
+    String? paymentProofPath,
   }) {
     return RentalOrder(
       id: id,
@@ -273,6 +287,7 @@ class RentalOrder {
       items: items,
       pickupMethod: pickupMethod,
       paymentMethod: paymentMethod,
+      paymentProofPath: paymentProofPath ?? this.paymentProofPath,
       paymentReference: paymentReference,
       notes: notes,
     );
@@ -294,6 +309,7 @@ class RentalOrder {
       'created_at': createdAt.toIso8601String(),
       'pickup_method': pickupMethod,
       'payment_method': paymentMethod,
+      'payment_proof_path': paymentProofPath,
       'payment_reference': paymentReference,
       'notes': notes,
       'order_items': items.map((e) => e.toJson()).toList(),
@@ -353,6 +369,7 @@ class RentalOrder {
       pickupMethod:
           (json['pickup_method'] ?? 'Ambil di Basecamp Rentify').toString(),
       paymentMethod: (json['payment_method'] ?? 'QRIS').toString(),
+      paymentProofPath: json['payment_proof_path']?.toString(),
       paymentReference: json['payment_reference']?.toString(),
       notes: json['notes']?.toString(),
     );

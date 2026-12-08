@@ -5,6 +5,7 @@ import '../constants/app_formatters.dart';
 import '../models/order.dart';
 import '../providers/auth_provider.dart';
 import '../providers/order_provider.dart';
+import 'qris_payment_screen.dart';
 
 class OrderDetailScreen extends StatelessWidget {
   const OrderDetailScreen({super.key, required this.orderId});
@@ -15,10 +16,26 @@ class OrderDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final ordersProvider = context.watch<OrderProvider>();
     final auth = context.watch<AuthProvider>();
-    final order = ordersProvider.orders.firstWhere(
-      (o) => o.id == orderId,
-      orElse: () => ordersProvider.orders.first,
-    );
+    final matching = ordersProvider.orders.where((o) => o.id == orderId);
+    if (matching.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Detail Pesanan')),
+        body: const Center(child: Text('Pesanan tidak ditemukan.')),
+      );
+    }
+    final order = matching.first;
+
+    final String paymentNotice = switch (order.paymentStatus) {
+      PaymentStatus.pending =>
+        order.isQris
+            ? 'Pesanan belum dibayar. Scan QRIS Rentify dan unggah bukti pembayaran agar admin dapat memverifikasi.'
+            : 'Pesanan menggunakan Bayar di Tempat. Pembayaran belum lunas hingga diverifikasi admin.',
+      PaymentStatus.waitingVerification =>
+        'Bukti pembayaran sudah diunggah. Menunggu verifikasi admin sebelum status berubah menjadi Lunas.',
+      PaymentStatus.rejected =>
+        'Bukti pembayaran ditolak oleh admin. Silakan unggah ulang bukti pembayaran yang jelas dan sesuai total tagihan.',
+      PaymentStatus.paid => '',
+    };
 
     return Scaffold(
       appBar: AppBar(title: Text('Detail ${order.orderCode}')),
@@ -94,31 +111,34 @@ class OrderDetailScreen extends StatelessWidget {
               ],
             ),
           ),
-          if (order.paymentStatus == PaymentStatus.pending &&
+          if (order.paymentStatus != PaymentStatus.paid &&
               order.status != RentalStatus.cancelled) ...[
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: AppColors.warningSoft,
+                color: order.paymentStatus == PaymentStatus.rejected
+                    ? AppColors.dangerSoft
+                    : AppColors.warningSoft,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: AppColors.warning.withValues(alpha: 0.35),
+                  color: _paymentStatusColor(order.paymentStatus)
+                      .withValues(alpha: 0.35),
                 ),
               ),
-              child: const Row(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
                     Icons.payments_outlined,
-                    color: AppColors.warning,
+                    color: _paymentStatusColor(order.paymentStatus),
                     size: 20,
                   ),
-                  SizedBox(width: 10),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Pesanan belum lunas. Verifikasi pembayaran online membutuhkan integrasi payment gateway (seperti Midtrans/Xendit + webhook server) atau konfirmasi langsung di basecamp.',
-                      style: TextStyle(
+                      paymentNotice,
+                      style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 12.5,
                         height: 1.4,
@@ -126,6 +146,34 @@ class OrderDetailScreen extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+            ),
+          ],
+          if (order.isQris && order.status != RentalStatus.cancelled) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 48,
+              child: FilledButton.icon(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => QrisPaymentScreen(orderId: order.id),
+                    ),
+                  );
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: order.canUploadPaymentProof
+                      ? AppColors.orange
+                      : AppColors.primaryDark,
+                ),
+                icon: const Icon(Icons.qr_code_2_rounded),
+                label: Text(
+                  order.canUploadPaymentProof
+                      ? (order.paymentStatus == PaymentStatus.rejected
+                            ? 'Upload Ulang Bukti QRIS'
+                            : 'Bayar QRIS & Upload Bukti')
+                      : 'Lihat QRIS & Bukti Pembayaran',
+                ),
               ),
             ),
           ],
@@ -292,9 +340,9 @@ class OrderDetailScreen extends StatelessWidget {
   Color _paymentStatusColor(PaymentStatus status) {
     return switch (status) {
       PaymentStatus.pending => AppColors.warning,
+      PaymentStatus.waitingVerification => AppColors.teal,
       PaymentStatus.paid => AppColors.emerald,
-      PaymentStatus.failed => AppColors.danger,
-      PaymentStatus.refunded => AppColors.teal,
+      PaymentStatus.rejected => AppColors.danger,
     };
   }
 }

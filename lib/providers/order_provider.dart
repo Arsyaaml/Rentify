@@ -11,11 +11,13 @@ class OrderProvider extends ChangeNotifier {
   List<RentalOrder> _orders = [];
   bool _isLoading = false;
   bool _isSubmitting = false;
+  bool _isUploadingProof = false;
   String? _error;
 
   List<RentalOrder> get orders => List.unmodifiable(_orders);
   bool get isLoading => _isLoading;
   bool get isSubmitting => _isSubmitting;
+  bool get isUploadingProof => _isUploadingProof;
   String? get error => _error;
 
   List<RentalOrder> get activeOrders =>
@@ -84,6 +86,54 @@ class OrderProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  Future<String> uploadPaymentProof({
+    required String orderId,
+    required String userId,
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    if (_isUploadingProof) {
+      throw Exception('Sedang mengunggah bukti pembayaran...');
+    }
+
+    _isUploadingProof = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final path = await _orderService.uploadPaymentProof(
+        orderId: orderId,
+        userId: userId,
+        bytes: bytes,
+        fileName: fileName,
+      );
+      _orders = _orders
+          .map(
+            (o) => o.id == orderId
+                ? o.copyWith(
+                    paymentStatus: PaymentStatus.waitingVerification,
+                    paymentProofPath: path,
+                  )
+                : o,
+          )
+          .toList();
+      return path;
+    } catch (e) {
+      _error = e.toString().replaceFirst('Exception: ', '');
+      rethrow;
+    } finally {
+      _isUploadingProof = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> getPaymentProofSignedUrl(String? storagePath) {
+    return _orderService.getPaymentProofSignedUrl(storagePath);
+  }
+
+  Future<Uint8List?> getLocalPaymentProofBytes(String orderId) {
+    return _orderService.getLocalPaymentProofBytes(orderId);
   }
 
   Future<void> markOrderReturned(String orderId, {required String userId}) async {

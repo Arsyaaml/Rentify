@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../constants/supabase_config.dart';
 import '../models/cart_item.dart';
 import '../models/order.dart';
@@ -8,6 +9,7 @@ import 'supabase_service.dart';
 
 class OrderService {
   static const _localOrdersKey = 'rentify_local_orders_v1';
+  static const _localProofPrefix = 'rentify_local_proof_';
 
   Future<List<RentalOrder>> fetchOrders({
     required String userId,
@@ -204,6 +206,122 @@ class OrderService {
     }
   }
 
+  /// Mengunggah gambar bukti pembayaran QRIS ke bucket private `payment-proofs`
+  /// dan menyimpan path + status `waiting_verification` pada tabel `orders`.
+  /// Tidak pernah mengubah status menjadi `paid` di sisi pelanggan.
+  Future<String> uploadPaymentProof({
+    required String orderId,
+    required String userId,
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    if (bytes.isEmpty) {
+      throw Exception('File bukti pembayaran kosong.');
+    }
+    if (bytes.lengthInBytes > 5 * 1024 * 1024) {
+      throw Exception('Ukuran gambar maksimal 5 MB.');
+    }
+
+    final ext = _safeImageExtension(fileName);
+    final mimeType = _mimeTypeForExt(ext);
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final client = SupabaseService.clientOrNull;
+
+    if (client == null || orderId.startsWith('local-')) {
+      final localPath = 'local-proof/$orderId/proof_$timestamp.$ext';
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('$_localProofPrefix$orderId', base64Encode(bytes));
+      await _updateLocalOrderPayment(
+        orderId: orderId,
+        paymentStatus: PaymentStatus.waitingVerification,
+        paymentProofPath: localPath,
+      );
+      return localPath;
+    }
+
+    final authUserId = client.auth.currentUser?.id;
+    if (authUserId == null || authUserId.isEmpty) {
+      throw Exception('Silakan login terlebih dahulu untuk mengunggah bukti.');
+    }
+
+    // Pastikan pesanan benar-benar milik pengguna yang sedang login.
+    final ownedOrder = await client
+        .from(SupabaseConfig.ordersTable)
+        .select('id, order_status, payment_status')
+        .eq('id', orderId)
+        .eq('base44_user_id', authUserId)
+        .maybeSingle();
+
+    if (ownedOrder == null) {
+      throw Exception('Pesanan tidak ditemukan atau bukan milik akun Anda.');
+    }
+
+    final storagePath = '$authUserId/$orderId/proof_$timestamp.$ext';
+
+    await client.storage.from(SupabaseConfig.paymentProofsBucket).uploadBinary(
+          storagePath,
+          bytes,
+          fileOptions: FileOptions(
+            contentType: mimeType,
+            upsert: true,
+          ),
+        );
+
+    try {
+      await client
+          .from(SupabaseConfig.ordersTable)
+          .update({
+            'payment_proof_path': storagePath,
+            'payment_status': PaymentStatus.waitingVerification.dbValue,
+          })
+          .eq('id', orderId)
+          .eq('base44_user_id', authUserId);
+    } catch (e) {
+      // Bersihkan file di storage bila update kolom orders gagal.
+      try {
+        await client.storage
+            .from(SupabaseConfig.paymentProofsBucket)
+            .remove([storagePath]);
+      } catch (cleanupError) {
+        debugPrint('[Rentify] Gagal rollback file bukti: $cleanupError');
+      }
+      rethrow;
+    }
+
+    return storagePath;
+  }
+
+  /// Membuat signed URL sementara (5 menit) untuk bukti pembayaran di bucket private.
+  Future<String?> getPaymentProofSignedUrl(String? storagePath) async {
+    if (storagePath == null ||
+        storagePath.isEmpty ||
+        storagePath.startsWith('local-proof/')) {
+      return null;
+    }
+    final client = SupabaseService.clientOrNull;
+    if (client == null) return null;
+
+    try {
+      return await client.storage
+          .from(SupabaseConfig.paymentProofsBucket)
+          .createSignedUrl(storagePath, 300);
+    } catch (e) {
+      debugPrint('[Rentify] Gagal membuat signed URL bukti bayar: $e');
+      return null;
+    }
+  }
+
+  Future<Uint8List?> getLocalPaymentProofBytes(String orderId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = prefs.getString('$_localProofPrefix$orderId');
+    if (encoded == null || encoded.isEmpty) return null;
+    try {
+      return base64Decode(encoded);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> markReturned(String orderId, {required String userId}) async {
     final client = SupabaseService.clientOrNull;
 
@@ -243,6 +361,32 @@ class OrderService {
         .eq('id', orderId)
         .eq('base44_user_id', authUserId)
         .eq('order_status', RentalStatus.pending.dbValue);
+  }
+
+  String _safeImageExtension(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    if (dot < 0 || dot == fileName.length - 1) return 'jpg';
+    final ext = fileName.substring(dot + 1).toLowerCase();
+    switch (ext) {
+      case 'png':
+      case 'webp':
+      case 'jpeg':
+      case 'jpg':
+        return ext;
+      default:
+        return 'jpg';
+    }
+  }
+
+  String _mimeTypeForExt(String ext) {
+    switch (ext) {
+      case 'png':
+        return 'image/png';
+      case 'webp':
+        return 'image/webp';
+      default:
+        return 'image/jpeg';
+    }
   }
 
   RentalOrder _createLocalOrder({
@@ -339,6 +483,29 @@ class OrderService {
     );
   }
 
+  Future<void> _updateLocalOrderPayment({
+    required String orderId,
+    required PaymentStatus paymentStatus,
+    required String paymentProofPath,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final current = await _loadLocalOrders('local-user');
+    final updated = current
+        .map(
+          (o) => o.id == orderId
+              ? o.copyWith(
+                  paymentStatus: paymentStatus,
+                  paymentProofPath: paymentProofPath,
+                )
+              : o,
+        )
+        .toList();
+    await prefs.setString(
+      _localOrdersKey,
+      jsonEncode(updated.map((e) => e.toLocalJson()).toList()),
+    );
+  }
+
   static List<RentalOrder> sampleOrders(String userId) {
     final now = DateTime.now();
 
@@ -354,6 +521,7 @@ class OrderService {
         estimatedRidgeCost: 148500,
         status: RentalStatus.rented,
         paymentStatus: PaymentStatus.paid,
+        paymentMethod: 'QRIS',
         createdAt: now.subtract(const Duration(days: 2)),
         items: const [
           RentalOrderItem(
@@ -387,6 +555,7 @@ class OrderService {
         estimatedRidgeCost: 106500,
         status: RentalStatus.confirmed,
         paymentStatus: PaymentStatus.pending,
+        paymentMethod: 'QRIS',
         createdAt: now.subtract(const Duration(hours: 6)),
         items: const [
           RentalOrderItem(

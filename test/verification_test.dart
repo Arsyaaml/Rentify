@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +12,7 @@ import 'package:flutter_application_1/providers/auth_provider.dart';
 import 'package:flutter_application_1/providers/cart_provider.dart';
 import 'package:flutter_application_1/providers/order_provider.dart';
 import 'package:flutter_application_1/screens/login_screen.dart';
+import 'package:flutter_application_1/screens/qris_payment_screen.dart';
 import 'package:flutter_application_1/screens/reset_password_screen.dart';
 import 'package:flutter_application_1/services/order_service.dart';
 import 'package:flutter_application_1/services/product_service.dart';
@@ -195,10 +199,19 @@ void main() {
     await tester.tap(find.text('Pakai'));
     await tester.pumpAndSettle();
 
-    // Lanjut Checkout
+    // Lanjut Checkout -> hanya ada QRIS dan Bayar di Tempat
     await tester.tap(find.text('Lanjut Checkout'));
     await tester.pumpAndSettle();
     expect(find.text('Checkout Sewa'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Bayar di Tempat'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('QRIS'), findsOneWidget);
+    expect(find.text('Bayar di Tempat'), findsOneWidget);
+    expect(find.text('Transfer Bank (VA)'), findsNothing);
+
     await tester.scrollUntilVisible(
       find.textContaining('tidak otomatis dianggap lunas'),
       200,
@@ -209,23 +222,40 @@ void main() {
       findsOneWidget,
     );
 
-    // Buat Pesanan -> harus pending & belum lunas
+    // Buat Pesanan -> harus pending & Menunggu Pembayaran
     await tester.tap(find.textContaining('Buat Pesanan'));
     for (int i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.text('Pesanan Berhasil Dibuat!'), findsOneWidget);
-    expect(find.textContaining('Belum Lunas (Pending)'), findsOneWidget);
+    expect(find.textContaining('Menunggu Pembayaran'), findsOneWidget);
 
-    // Buka Detail Pesanan dari dialog
-    await tester.tap(find.text('Detail Pesanan'));
-    for (int i = 0; i < 10; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    // Buka halaman Pembayaran QRIS dari dialog
+    await tester.tap(find.text('Bayar QRIS'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan QRIS Rentify'), findsOneWidget);
+    expect(find.text('Salin Nominal'), findsOneWidget);
+    final qrisImage = tester.widget<Image>(find.byType(Image).first);
+    expect(qrisImage.fit, BoxFit.contain);
+    expect(
+      qrisImage.image,
+      const AssetImage('assets/images/qris_rentify.jpeg'),
+    );
+
+    // Kembali ke MainShell -> tab Pesanan -> buka Detail Pesanan
+    Navigator.of(
+      tester.element(find.byType(QrisPaymentScreen)),
+    ).popUntil((r) => r.isFirst);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pesanan'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Menunggu Pembayaran').first);
+    await tester.pumpAndSettle();
+
     expect(find.text('Status Pesanan'), findsOneWidget);
     expect(find.text('Status Pembayaran'), findsOneWidget);
     expect(find.text('Menunggu Konfirmasi'), findsOneWidget);
-    expect(find.text('Belum Lunas (Pending)'), findsOneWidget);
+    expect(find.text('Menunggu Pembayaran'), findsOneWidget);
 
     // Batalkan pesanan yang masih pending & unpaid
     ScaffoldMessenger.of(
@@ -239,6 +269,53 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.text('Dibatalkan'), findsOneWidget);
+  });
+
+  testWidgets('QRIS asset decodes and proof upload sets waiting_verification (never paid)', (
+    WidgetTester tester,
+  ) async {
+    await tester.runAsync(() async {
+      final data = await rootBundle.load('assets/images/qris_rentify.jpeg');
+      expect(data.lengthInBytes, greaterThan(0));
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      final frame = await codec.getNextFrame();
+      expect(frame.image.width, greaterThan(0));
+      frame.image.dispose();
+      codec.dispose();
+    });
+
+    final provider = OrderProvider();
+    final cart = CartProvider();
+    cart.addToCart(
+      product: ProductService.fallbackProducts.first,
+      quantity: 1,
+      startDate: DateTime(2026, 12, 10),
+      endDate: DateTime(2026, 12, 12),
+    );
+    final created = await provider.placeOrder(
+      userId: 'local-user',
+      items: cart.items,
+      subtotal: cart.subtotal,
+      discount: cart.discount,
+      totalPrice: cart.totalAmount,
+      estimatedRidgeCost: cart.totalAmount,
+      pickupMethod: 'Ambil di Basecamp Rentify',
+      paymentMethod: 'QRIS',
+    );
+    expect(created.paymentStatus, PaymentStatus.pending);
+
+    final path = await provider.uploadPaymentProof(
+      orderId: created.id,
+      userId: 'local-user',
+      bytes: Uint8List.fromList([1, 2, 3, 4]),
+      fileName: 'bukti_transfer.jpg',
+    );
+    expect(path, contains(created.id));
+
+    final updated = provider.orders.firstWhere((o) => o.id == created.id);
+    expect(updated.paymentStatus, PaymentStatus.waitingVerification);
+    expect(updated.paymentStatus, isNot(PaymentStatus.paid));
+    expect(updated.paymentProofPath, path);
   });
 
   test('Checkout guards: prevents double-submit & keeps cart on failure', () async {

@@ -7,6 +7,7 @@ import '../providers/auth_provider.dart';
 import '../providers/order_provider.dart';
 import '../widgets/return_reminder_banner.dart';
 import 'order_detail_screen.dart';
+import 'qris_payment_screen.dart';
 
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({super.key});
@@ -223,12 +224,12 @@ class _OrderCard extends StatelessWidget {
 
     final (Color payBg, Color payFg) = switch (order.paymentStatus) {
       PaymentStatus.pending => (AppColors.warningSoft, AppColors.warning),
-      PaymentStatus.paid => (AppColors.emeraldSoft, AppColors.emerald),
-      PaymentStatus.failed => (AppColors.dangerSoft, AppColors.danger),
-      PaymentStatus.refunded => (
+      PaymentStatus.waitingVerification => (
         AppColors.teal.withValues(alpha: 0.14),
         AppColors.teal,
       ),
+      PaymentStatus.paid => (AppColors.emeraldSoft, AppColors.emerald),
+      PaymentStatus.rejected => (AppColors.dangerSoft, AppColors.danger),
     };
 
     return Material(
@@ -379,7 +380,35 @@ class _OrderCard extends StatelessWidget {
                     ],
                   ),
                   const Spacer(),
-                  if (onConfirmReturn != null)
+                  if (order.canUploadPaymentProof)
+                    FilledButton(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                QrisPaymentScreen(orderId: order.id),
+                          ),
+                        );
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.orange,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text(
+                        'Bayar QRIS',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    )
+                  else if (onConfirmReturn != null)
                     OutlinedButton(
                       onPressed: onConfirmReturn,
                       style: OutlinedButton.styleFrom(

@@ -11,6 +11,7 @@ import '../providers/order_provider.dart';
 import '../widgets/ridge_estimator_card.dart';
 import 'login_screen.dart';
 import 'order_detail_screen.dart';
+import 'qris_payment_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({super.key});
@@ -34,8 +35,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   static const _paymentOptions = [
     'QRIS',
-    'Transfer Bank (VA)',
-    'Bayar di Basecamp',
+    'Bayar di Tempat',
   ];
 
   @override
@@ -139,11 +139,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 Navigator.pop(ctx);
                 Navigator.of(context).pushReplacement(
                   MaterialPageRoute<void>(
-                    builder: (_) => OrderDetailScreen(orderId: order.id),
+                    builder: (_) => order.isQris
+                        ? QrisPaymentScreen(orderId: order.id)
+                        : OrderDetailScreen(orderId: order.id),
                   ),
                 );
               },
-              child: const Text('Detail Pesanan'),
+              child: Text(
+                order.isQris ? 'Bayar QRIS' : 'Detail Pesanan',
+              ),
             ),
           ],
         ),
@@ -289,15 +293,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 color: AppColors.warning.withValues(alpha: 0.35),
               ),
             ),
-            child: const Row(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.info_outline_rounded, size: 18, color: AppColors.warning),
-                SizedBox(width: 8),
+                const Icon(
+                  Icons.info_outline_rounded,
+                  size: 18,
+                  color: AppColors.warning,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Pembayaran belum terhubung ke payment gateway. Pesanan baru akan disimpan dengan status pembayaran "pending" dan tidak otomatis dianggap lunas.',
-                    style: TextStyle(
+                    _paymentMethod == 'QRIS'
+                        ? 'Setelah pesanan dibuat, scan QRIS Rentify dengan nominal yang sama lalu unggah bukti transfer. Status pembayaran tetap pending/waiting_verification hingga diverifikasi admin (tidak otomatis dianggap lunas).'
+                        : 'Pembayaran dilakukan langsung saat pengambilan alat. Pesanan dibuat dengan status pembayaran "pending" hingga diterima dan diverifikasi admin.',
+                    style: const TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 12,
                       height: 1.4,

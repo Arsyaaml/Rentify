@@ -33,10 +33,11 @@ class SupabaseConfig {
 
   static bool get isConfigured => url.isNotEmpty && anonKey.isNotEmpty;
 
-  // Nama tabel acuan pada database Supabase Rentify
+  // Nama tabel & bucket acuan pada Supabase Rentify
   static const String productsTable = 'products';
   static const String ordersTable = 'orders';
   static const String orderItemsTable = 'order_items';
   static const String wishlistsTable = 'wishlists';
   static const String profilesTable = 'profiles';
+  static const String paymentProofsBucket = 'payment-proofs';
 }
