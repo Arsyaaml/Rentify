@@ -1,0 +1,316 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:flutter_application_1/main.dart';
+import 'package:flutter_application_1/models/order.dart';
+import 'package:flutter_application_1/providers/auth_provider.dart';
+import 'package:flutter_application_1/providers/cart_provider.dart';
+import 'package:flutter_application_1/providers/order_provider.dart';
+import 'package:flutter_application_1/screens/login_screen.dart';
+import 'package:flutter_application_1/screens/reset_password_screen.dart';
+import 'package:flutter_application_1/services/order_service.dart';
+import 'package:flutter_application_1/services/product_service.dart';
+
+class _FailingOrderService extends OrderService {
+  @override
+  Future<RentalOrder> createOrder({
+    required String userId,
+    required items,
+    required double subtotal,
+    required double discount,
+    required double totalPrice,
+    required double estimatedRidgeCost,
+    required String pickupMethod,
+    required String paymentMethod,
+    String? notes,
+  }) async {
+    throw Exception('Simulasi kegagalan koneksi database');
+  }
+}
+
+class _SlowOrderService extends OrderService {
+  @override
+  Future<RentalOrder> createOrder({
+    required String userId,
+    required items,
+    required double subtotal,
+    required double discount,
+    required double totalPrice,
+    required double estimatedRidgeCost,
+    required String pickupMethod,
+    required String paymentMethod,
+    String? notes,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    return super.createOrder(
+      userId: userId,
+      items: items,
+      subtotal: subtotal,
+      discount: discount,
+      totalPrice: totalPrice,
+      estimatedRidgeCost: estimatedRidgeCost,
+      pickupMethod: pickupMethod,
+      paymentMethod: paymentMethod,
+      notes: notes,
+    );
+  }
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('1 & 2 & 3: Auth UI flows (Register, Login, Google, Forgot Password)', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const RentifyApp());
+    await tester.pumpAndSettle();
+
+    // Buka tab Profil -> LoginScreen
+    await tester.tap(find.text('Profil'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Login / Daftar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Selamat datang kembali'), findsOneWidget);
+
+    // Uji Google Login saat Supabase belum dikonfigurasi -> tidak crash & tidak login palsu
+    await tester.tap(find.text('Lanjutkan dengan Google'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Supabase belum dikonfigurasi'),
+      findsOneWidget,
+    );
+
+    // Uji dialog Lupa Password saat Supabase belum dikonfigurasi
+    await tester.tap(find.text('Lupa Password?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset Password'), findsOneWidget);
+    await tester.enterText(
+      find.byType(TextFormField).last,
+      'pendaki@rentify.test',
+    );
+    await tester.tap(find.text('Kirim Link'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Supabase belum dikonfigurasi'),
+      findsOneWidget,
+    );
+
+    // Tutup snackbar lalu pindah ke RegisterScreen dan uji registrasi mode lokal
+    ScaffoldMessenger.of(
+      tester.element(find.byType(Scaffold)),
+    ).clearSnackBars();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Daftar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Daftar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Buat Akun Rentify'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'Arsya Pendaki');
+    await tester.enterText(find.byType(TextFormField).at(1), '08123456789');
+    await tester.enterText(
+      find.byType(TextFormField).at(2),
+      'arsya@rentify.test',
+    );
+    await tester.enterText(find.byType(TextFormField).at(3), 'password123');
+    await tester.enterText(find.byType(TextFormField).at(4), 'password123');
+    await tester.ensureVisible(find.text('Daftar Sekarang'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Daftar Sekarang'));
+    await tester.pumpAndSettle();
+
+    // Kembali ke Profil setelah register/login berhasil
+    expect(find.text('Arsya Pendaki'), findsOneWidget);
+    expect(find.text('arsya@rentify.test'), findsOneWidget);
+
+    // Keluar lalu uji LoginScreen email/password
+    await tester.tap(find.text('Keluar Akun'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Login / Daftar'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'arsya@rentify.test',
+    );
+    await tester.enterText(find.byType(TextFormField).at(1), 'password123');
+    await tester.tap(find.widgetWithText(FilledButton, 'Masuk'));
+    await tester.pumpAndSettle();
+    expect(find.text('arsya@rentify.test'), findsOneWidget);
+  });
+
+  testWidgets('3b: ResetPasswordScreen rejects missing recovery session', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      ChangeNotifierProvider(
+        create: (_) => AuthProvider(),
+        child: const MaterialApp(home: ResetPasswordScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'newpass123');
+    await tester.enterText(find.byType(TextFormField).at(1), 'newpass123');
+    await tester.tap(find.text('Simpan Password Baru'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Supabase belum dikonfigurasi'), findsOneWidget);
+  });
+
+  testWidgets('4, 5, 6, 7: Product -> Cart -> Checkout -> Order Detail -> Cancel', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const RentifyApp());
+    await tester.pumpAndSettle();
+
+    // Buka produk dari Home
+    await tester.scrollUntilVisible(
+      find.text('Trekking Pole Carbon Pro'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Trekking Pole Carbon Pro'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trekking Pole Carbon Pro'));
+    await tester.pumpAndSettle();
+
+    // Tambah ke keranjang lalu buka keranjang
+    await tester.tap(find.text('Keranjang'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lihat'));
+    await tester.pumpAndSettle();
+    expect(find.text('Keranjang (1)'), findsOneWidget);
+
+    // Tambah kuantitas menjadi 2 dan pakai promo RENTIFY10
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Keranjang (2)'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).last, 'RENTIFY10');
+    await tester.tap(find.text('Pakai'));
+    await tester.pumpAndSettle();
+
+    // Lanjut Checkout
+    await tester.tap(find.text('Lanjut Checkout'));
+    await tester.pumpAndSettle();
+    expect(find.text('Checkout Sewa'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('tidak otomatis dianggap lunas'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(
+      find.textContaining('tidak otomatis dianggap lunas'),
+      findsOneWidget,
+    );
+
+    // Buat Pesanan -> harus pending & belum lunas
+    await tester.tap(find.textContaining('Buat Pesanan'));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Pesanan Berhasil Dibuat!'), findsOneWidget);
+    expect(find.textContaining('Belum Lunas (Pending)'), findsOneWidget);
+
+    // Buka Detail Pesanan dari dialog
+    await tester.tap(find.text('Detail Pesanan'));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Status Pesanan'), findsOneWidget);
+    expect(find.text('Status Pembayaran'), findsOneWidget);
+    expect(find.text('Menunggu Konfirmasi'), findsOneWidget);
+    expect(find.text('Belum Lunas (Pending)'), findsOneWidget);
+
+    // Batalkan pesanan yang masih pending & unpaid
+    ScaffoldMessenger.of(
+      tester.element(find.byType(Scaffold).last),
+    ).clearSnackBars();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Batalkan Pesanan'));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Dibatalkan'), findsOneWidget);
+  });
+
+  test('Checkout guards: prevents double-submit & keeps cart on failure', () async {
+    final cart = CartProvider();
+    cart.addToCart(
+      product: ProductService.fallbackProducts.first,
+      quantity: 1,
+      startDate: DateTime(2026, 12, 10),
+      endDate: DateTime(2026, 12, 12),
+    );
+
+    // 1. Jika OrderService gagal, error dilempar dan keranjang tidak dikosongkan
+    final failingOrders = OrderProvider(orderService: _FailingOrderService());
+    await expectLater(
+      () => failingOrders.placeOrder(
+        userId: 'local-user',
+        items: cart.items,
+        subtotal: cart.subtotal,
+        discount: cart.discount,
+        totalPrice: cart.totalAmount,
+        estimatedRidgeCost: cart.totalAmount,
+        pickupMethod: 'Ambil di Basecamp Rentify',
+        paymentMethod: 'QRIS',
+      ),
+      throwsException,
+    );
+    expect(cart.isEmpty, isFalse);
+
+    // 2. Jika tombol ditekan dua kali bersamaan, panggilan kedua ditolak
+    final slowOrders = OrderProvider(orderService: _SlowOrderService());
+    final firstCall = slowOrders.placeOrder(
+      userId: 'local-user',
+      items: cart.items,
+      subtotal: cart.subtotal,
+      discount: cart.discount,
+      totalPrice: cart.totalAmount,
+      estimatedRidgeCost: cart.totalAmount,
+      pickupMethod: 'Ambil di Basecamp Rentify',
+      paymentMethod: 'QRIS',
+    );
+
+    await expectLater(
+      () => slowOrders.placeOrder(
+        userId: 'local-user',
+        items: cart.items,
+        subtotal: cart.subtotal,
+        discount: cart.discount,
+        totalPrice: cart.totalAmount,
+        estimatedRidgeCost: cart.totalAmount,
+        pickupMethod: 'Ambil di Basecamp Rentify',
+        paymentMethod: 'QRIS',
+      ),
+      throwsException,
+    );
+
+    final created = await firstCall;
+    expect(created.paymentStatus, PaymentStatus.pending);
+    expect(created.status, RentalStatus.pending);
+    expect(slowOrders.orders.length, 1);
+  });
+
+  testWidgets('LoginScreen does not pop on null result when unconfigured', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      ChangeNotifierProvider(
+        create: (_) => AuthProvider(),
+        child: const MaterialApp(home: LoginScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Masuk'), findsWidgets);
+  });
+}

@@ -1,0 +1,405 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../constants/supabase_config.dart';
+import '../models/cart_item.dart';
+import '../models/order.dart';
+import 'supabase_service.dart';
+
+class OrderService {
+  static const _localOrdersKey = 'rentify_local_orders_v1';
+
+  Future<List<RentalOrder>> fetchOrders({
+    required String userId,
+  }) async {
+    final client = SupabaseService.clientOrNull;
+
+    if (client == null) {
+      return _loadLocalOrders(userId);
+    }
+
+    final authUserId = client.auth.currentUser?.id;
+    if (authUserId == null || authUserId.isEmpty) {
+      return const [];
+    }
+
+    try {
+      final rows = await client
+          .from(SupabaseConfig.ordersTable)
+          .select('*, order_items(*)')
+          .eq('base44_user_id', authUserId)
+          .order('created_at', ascending: false);
+
+      return (rows as List)
+          .whereType<Map<String, dynamic>>()
+          .map(RentalOrder.fromJson)
+          .toList();
+    } catch (e) {
+      debugPrint('[Rentify] Gagal mengambil pesanan: $e');
+      rethrow;
+    }
+  }
+
+  Future<RentalOrder> createOrder({
+    required String userId,
+    required List<CartItem> items,
+    required double subtotal,
+    required double discount,
+    required double totalPrice,
+    required double estimatedRidgeCost,
+    required String pickupMethod,
+    required String paymentMethod,
+    String? notes,
+  }) async {
+    if (items.isEmpty) {
+      throw Exception('Keranjang masih kosong.');
+    }
+
+    final start = items
+        .map((item) => item.startDate)
+        .reduce((a, b) => a.isBefore(b) ? a : b);
+
+    final end = items
+        .map((item) => item.endDate)
+        .reduce((a, b) => a.isAfter(b) ? a : b);
+
+    final startDay = DateTime(start.year, start.month, start.day);
+    final endDay = DateTime(end.year, end.month, end.day);
+    final rentalDays = endDay.difference(startDay).inDays < 1
+        ? 1
+        : endDay.difference(startDay).inDays;
+
+    final safeSubtotal = subtotal < 0 ? 0.0 : subtotal;
+    final safeDiscount = discount < 0
+        ? 0.0
+        : (discount > safeSubtotal ? safeSubtotal : discount);
+    final safeTotal = (safeSubtotal - safeDiscount) < 0
+        ? 0.0
+        : (safeSubtotal - safeDiscount);
+
+    final now = DateTime.now();
+    final orderCode = 'RNT-${now.millisecondsSinceEpoch}';
+
+    final client = SupabaseService.clientOrNull;
+
+    // Mode lokal hanya digunakan jika Supabase belum dikonfigurasi.
+    if (client == null) {
+      final localOrder = _createLocalOrder(
+        userId: userId,
+        orderCode: orderCode,
+        items: items,
+        subtotal: safeSubtotal,
+        discount: safeDiscount,
+        totalPrice: safeTotal,
+        estimatedRidgeCost: estimatedRidgeCost,
+        start: startDay,
+        end: endDay,
+        pickupMethod: pickupMethod,
+        paymentMethod: paymentMethod,
+        notes: notes,
+      );
+      await _saveLocalOrder(localOrder);
+      return localOrder;
+    }
+
+    final authUserId = client.auth.currentUser?.id;
+    if (authUserId == null || authUserId.isEmpty) {
+      throw Exception(
+        'Sesi login tidak ditemukan. Silakan login terlebih dahulu.',
+      );
+    }
+
+    String? insertedOrderId;
+
+    try {
+      // 1. Simpan data utama pesanan (pembayaran selalu dimulai dari pending).
+      final insertedOrder = await client
+          .from(SupabaseConfig.ordersTable)
+          .insert({
+            'base44_user_id': authUserId,
+            'order_number': orderCode,
+            'start_date': startDay.toIso8601String().split('T').first,
+            'return_date': endDay.toIso8601String().split('T').first,
+            'subtotal': safeSubtotal,
+            'discount': safeDiscount,
+            'total_amount': safeTotal,
+            'estimated_cost': estimatedRidgeCost,
+            'payment_status': PaymentStatus.pending.dbValue,
+            'order_status': RentalStatus.pending.dbValue,
+            'rental_days': rentalDays,
+            'pickup_method': pickupMethod,
+            'payment_method': paymentMethod,
+            'notes': notes,
+          })
+          .select()
+          .single();
+
+      final orderId = insertedOrder['id'].toString();
+      insertedOrderId = orderId;
+
+      // 2. Simpan detail setiap produk.
+      final orderItemsPayload = items.map((item) {
+        return {
+          'order_id': orderId,
+          'product_id': item.product.id,
+          'product_name': item.product.name,
+          'daily_rate': item.product.pricePerDay,
+          'quantity': item.quantity,
+          'rental_days': item.durationDays,
+          'line_total': item.subtotal,
+        };
+      }).toList();
+
+      await client
+          .from(SupabaseConfig.orderItemsTable)
+          .insert(orderItemsPayload);
+
+      // 3. Kembalikan objek pesanan untuk ditampilkan di aplikasi.
+      return RentalOrder(
+        id: orderId,
+        orderCode: orderCode,
+        userId: authUserId,
+        startDate: startDay,
+        endDate: endDay,
+        subtotal: safeSubtotal,
+        discount: safeDiscount,
+        totalPrice: safeTotal,
+        estimatedRidgeCost: estimatedRidgeCost,
+        status: RentalStatus.pending,
+        paymentStatus: PaymentStatus.pending,
+        createdAt: now,
+        pickupMethod: pickupMethod,
+        paymentMethod: paymentMethod,
+        notes: notes,
+        items: items.map((item) {
+          return RentalOrderItem(
+            id: '${orderId}_${item.product.id}',
+            productId: item.product.id,
+            productName: item.product.name,
+            quantity: item.quantity,
+            pricePerDay: item.product.pricePerDay,
+            rentalDays: item.durationDays,
+            subtotal: item.subtotal,
+            isPackage: item.product.isPackage,
+            product: item.product,
+          );
+        }).toList(),
+      );
+    } catch (e) {
+      // Jika detail gagal disimpan, hapus pesanan utama.
+      if (insertedOrderId != null) {
+        try {
+          await client
+              .from(SupabaseConfig.ordersTable)
+              .delete()
+              .eq('id', insertedOrderId)
+              .eq('base44_user_id', authUserId);
+        } catch (rollbackError) {
+          debugPrint('[Rentify] Rollback pesanan gagal: $rollbackError');
+        }
+      }
+
+      debugPrint('[Rentify] Gagal menyimpan pesanan Supabase: $e');
+      rethrow;
+    }
+  }
+
+  Future<void> markReturned(String orderId, {required String userId}) async {
+    final client = SupabaseService.clientOrNull;
+
+    if (client == null || orderId.startsWith('local-')) {
+      await _updateLocalOrderStatus(orderId, RentalStatus.returned);
+      return;
+    }
+
+    final authUserId = client.auth.currentUser?.id;
+    if (authUserId == null || authUserId.isEmpty) {
+      throw Exception('Sesi login tidak valid.');
+    }
+
+    await client
+        .from(SupabaseConfig.ordersTable)
+        .update({'order_status': RentalStatus.returned.dbValue})
+        .eq('id', orderId)
+        .eq('base44_user_id', authUserId);
+  }
+
+  Future<void> cancelOrder(String orderId, {required String userId}) async {
+    final client = SupabaseService.clientOrNull;
+
+    if (client == null || orderId.startsWith('local-')) {
+      await _updateLocalOrderStatus(orderId, RentalStatus.cancelled);
+      return;
+    }
+
+    final authUserId = client.auth.currentUser?.id;
+    if (authUserId == null || authUserId.isEmpty) {
+      throw Exception('Sesi login tidak valid.');
+    }
+
+    await client
+        .from(SupabaseConfig.ordersTable)
+        .update({'order_status': RentalStatus.cancelled.dbValue})
+        .eq('id', orderId)
+        .eq('base44_user_id', authUserId)
+        .eq('order_status', RentalStatus.pending.dbValue);
+  }
+
+  RentalOrder _createLocalOrder({
+    required String userId,
+    required String orderCode,
+    required List<CartItem> items,
+    required double subtotal,
+    required double discount,
+    required double totalPrice,
+    required double estimatedRidgeCost,
+    required DateTime start,
+    required DateTime end,
+    required String pickupMethod,
+    required String paymentMethod,
+    String? notes,
+  }) {
+    return RentalOrder(
+      id: 'local-$orderCode',
+      orderCode: orderCode,
+      userId: userId,
+      startDate: start,
+      endDate: end,
+      subtotal: subtotal,
+      discount: discount,
+      totalPrice: totalPrice,
+      estimatedRidgeCost: estimatedRidgeCost,
+      status: RentalStatus.pending,
+      paymentStatus: PaymentStatus.pending,
+      createdAt: DateTime.now(),
+      pickupMethod: pickupMethod,
+      paymentMethod: paymentMethod,
+      notes: notes,
+      items: items.map((item) {
+        return RentalOrderItem(
+          id: '${orderCode}_${item.product.id}',
+          productId: item.product.id,
+          productName: item.product.name,
+          quantity: item.quantity,
+          pricePerDay: item.product.pricePerDay,
+          rentalDays: item.durationDays,
+          subtotal: item.subtotal,
+          isPackage: item.product.isPackage,
+          product: item.product,
+        );
+      }).toList(),
+    );
+  }
+
+  Future<List<RentalOrder>> _loadLocalOrders(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_localOrdersKey);
+    if (raw == null || raw.isEmpty) {
+      final initial = sampleOrders(userId);
+      await prefs.setString(
+        _localOrdersKey,
+        jsonEncode(initial.map((e) => e.toLocalJson()).toList()),
+      );
+      return initial;
+    }
+
+    try {
+      final decoded = jsonDecode(raw) as List;
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(RentalOrder.fromJson)
+          .toList();
+    } catch (_) {
+      return sampleOrders(userId);
+    }
+  }
+
+  Future<void> _saveLocalOrder(RentalOrder order) async {
+    final prefs = await SharedPreferences.getInstance();
+    final current = await _loadLocalOrders(order.userId);
+    final updated = [order, ...current];
+    await prefs.setString(
+      _localOrdersKey,
+      jsonEncode(updated.map((e) => e.toLocalJson()).toList()),
+    );
+  }
+
+  Future<void> _updateLocalOrderStatus(
+    String orderId,
+    RentalStatus nextStatus,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final current = await _loadLocalOrders('local-user');
+    final updated = current
+        .map((o) => o.id == orderId ? o.copyWith(status: nextStatus) : o)
+        .toList();
+    await prefs.setString(
+      _localOrdersKey,
+      jsonEncode(updated.map((e) => e.toLocalJson()).toList()),
+    );
+  }
+
+  static List<RentalOrder> sampleOrders(String userId) {
+    final now = DateTime.now();
+
+    return [
+      RentalOrder(
+        id: 'local-ord-1',
+        orderCode: 'RNT-24081',
+        userId: userId,
+        startDate: now.subtract(const Duration(days: 1)),
+        endDate: now.add(const Duration(days: 1)),
+        subtotal: 150000,
+        totalPrice: 150000,
+        estimatedRidgeCost: 148500,
+        status: RentalStatus.rented,
+        paymentStatus: PaymentStatus.paid,
+        createdAt: now.subtract(const Duration(days: 2)),
+        items: const [
+          RentalOrderItem(
+            id: 'oi-1',
+            productId: 'prod-tenda-4p',
+            productName: 'Tenda Dome Ultralight 4P',
+            quantity: 1,
+            pricePerDay: 55000,
+            rentalDays: 2,
+            subtotal: 110000,
+          ),
+          RentalOrderItem(
+            id: 'oi-2',
+            productId: 'prod-trekking-pole',
+            productName: 'Trekking Pole Carbon Pro',
+            quantity: 1,
+            pricePerDay: 20000,
+            rentalDays: 2,
+            subtotal: 40000,
+          ),
+        ],
+      ),
+      RentalOrder(
+        id: 'local-ord-2',
+        orderCode: 'RNT-24075',
+        userId: userId,
+        startDate: now,
+        endDate: now.add(const Duration(days: 3)),
+        subtotal: 105000,
+        totalPrice: 105000,
+        estimatedRidgeCost: 106500,
+        status: RentalStatus.confirmed,
+        paymentStatus: PaymentStatus.pending,
+        createdAt: now.subtract(const Duration(hours: 6)),
+        items: const [
+          RentalOrderItem(
+            id: 'oi-3',
+            productId: 'prod-carrier-60l',
+            productName: 'Carrier Gunung 60L',
+            quantity: 1,
+            pricePerDay: 35000,
+            rentalDays: 3,
+            subtotal: 105000,
+          ),
+        ],
+      ),
+    ];
+  }
+}
