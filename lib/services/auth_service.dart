@@ -128,7 +128,8 @@ class AuthService {
       final response = await client.auth.signUp(
         email: email.trim(),
         password: password,
-        emailRedirectTo: kIsWeb ? null : SupabaseConfig.oauthRedirectUrl,
+        emailRedirectTo:
+            kIsWeb ? Uri.base.origin : SupabaseConfig.oauthRedirectUrl,
         data: {
           'full_name': fullName.trim(),
           'phone': phone.trim(),
@@ -178,7 +179,8 @@ class AuthService {
     try {
       await client.auth.resetPasswordForEmail(
         trimmed,
-        redirectTo: kIsWeb ? null : SupabaseConfig.oauthRedirectUrl,
+        redirectTo:
+            kIsWeb ? Uri.base.origin : SupabaseConfig.oauthRedirectUrl,
       );
     } catch (e) {
       throw Exception(_mapAuthError(e));
@@ -228,7 +230,8 @@ class AuthService {
       if (useBrowserOAuth) {
         final launched = await client.auth.signInWithOAuth(
           OAuthProvider.google,
-          redirectTo: kIsWeb ? null : SupabaseConfig.oauthRedirectUrl,
+          redirectTo:
+              kIsWeb ? Uri.base.origin : SupabaseConfig.oauthRedirectUrl,
           authScreenLaunchMode: LaunchMode.externalApplication,
         );
         if (!launched) {
