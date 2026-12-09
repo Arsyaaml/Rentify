@@ -4,6 +4,7 @@ import 'constants/app_theme.dart';
 import 'providers/auth_provider.dart';
 import 'providers/cart_provider.dart';
 import 'providers/catalog_provider.dart';
+import 'providers/cost_model_provider.dart';
 import 'providers/order_provider.dart';
 import 'providers/wishlist_provider.dart';
 import 'screens/main_shell.dart';
@@ -36,6 +37,9 @@ class RentifyApp extends StatelessWidget {
         ),
         ChangeNotifierProvider(
           create: (_) => OrderProvider()..loadOrders('local-user'),
+        ),
+        ChangeNotifierProvider(
+          create: (_) => CostModelProvider(),
         ),
       ],
       child: MaterialApp(

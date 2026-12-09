@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../constants/app_colors.dart';
+import '../constants/supabase_config.dart';
 import '../providers/auth_provider.dart';
 import '../providers/catalog_provider.dart';
+import '../providers/cost_model_provider.dart';
 import '../providers/order_provider.dart';
 import '../providers/wishlist_provider.dart';
 import 'catalog_screen.dart';
@@ -31,10 +33,18 @@ class _MainShellState extends State<MainShell> {
     final userId = auth.currentUserId;
     if (_syncedUserId != userId) {
       _syncedUserId = userId;
+      final isLoggedIn = auth.isLoggedIn;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         context.read<OrderProvider>().loadOrders(userId);
         context.read<WishlistProvider>().load(userId: userId);
+        final costModel = CostModelProvider.maybeRead(context);
+        if (costModel == null) return;
+        if (SupabaseConfig.isConfigured && !isLoggedIn) {
+          costModel.resetUnauthenticated();
+        } else {
+          costModel.loadAndTrain();
+        }
       });
     }
 

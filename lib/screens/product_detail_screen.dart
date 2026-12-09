@@ -6,6 +6,7 @@ import '../models/product.dart';
 import '../providers/auth_provider.dart';
 import '../providers/cart_provider.dart';
 import '../providers/catalog_provider.dart';
+import '../providers/cost_model_provider.dart';
 import '../providers/wishlist_provider.dart';
 import '../services/ridge_regression_service.dart';
 import '../widgets/product_card.dart';
@@ -145,12 +146,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final wishlist = context.watch<WishlistProvider>();
     final auth = context.watch<AuthProvider>();
     final isWishlisted = wishlist.isWishlisted(product.id);
+    final costModel = CostModelProvider.maybeWatch(context);
 
     final estimation = _ridgeService.estimate(
       durationDays: _durationDays,
       quantity: _quantity,
       pricePerDay: product.pricePerDay,
       isPackage: product.isPackage,
+      trainingReport: costModel?.report,
+      isModelLoading: costModel?.isLoading ?? false,
     );
 
     final screenWidth = MediaQuery.sizeOf(context).width;

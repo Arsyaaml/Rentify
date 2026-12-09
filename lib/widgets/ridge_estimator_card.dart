@@ -25,12 +25,29 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
     final est = widget.estimation;
     final diff = est.deltaFromStandard;
 
+    final Color statusColor = est.isModelLoading
+        ? AppColors.teal
+        : switch (est.modelStatus) {
+            CostModelStatus.trained => AppColors.emerald,
+            CostModelStatus.insufficientData =>
+              est.errorMessage != null ? AppColors.danger : AppColors.warning,
+            CostModelStatus.trainingFailed => AppColors.danger,
+          };
+
+    final String statusLabel = est.isModelLoading
+        ? 'Memuat dataset...'
+        : (!est.hasMlPrediction && est.errorMessage != null)
+            ? 'Gagal memuat dataset'
+            : est.modelStatus.label;
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.emerald.withValues(alpha: 0.3)),
+        border: Border.all(
+          color: statusColor.withValues(alpha: 0.35),
+        ),
         boxShadow: [
           BoxShadow(
             color: AppColors.primaryDark.withValues(alpha: 0.04),
@@ -47,12 +64,16 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: AppColors.emeraldSoft,
+                  color: est.hasMlPrediction
+                      ? AppColors.emeraldSoft
+                      : AppColors.warningSoft,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.analytics_outlined,
-                  color: AppColors.primaryDark,
+                  color: est.hasMlPrediction
+                      ? AppColors.primaryDark
+                      : AppColors.warning,
                   size: 18,
                 ),
               ),
@@ -71,13 +92,9 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      est.isValidatedWithRealData
-                          ? 'Terkalibrasi data transaksi'
-                          : 'Model baseline (belum diuji data nyata)',
+                      statusLabel,
                       style: TextStyle(
-                        color: est.isValidatedWithRealData
-                            ? AppColors.emerald
-                            : AppColors.warning,
+                        color: statusColor,
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
@@ -95,26 +112,50 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Hasil Estimasi Ridge',
-                      style: TextStyle(
+                    Text(
+                      est.hasMlPrediction
+                          ? 'Estimasi Total Pembayaran'
+                          : 'Status Estimasi ML',
+                      style: const TextStyle(
                         color: AppColors.textMuted,
                         fontSize: 11.5,
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      AppFormatters.rupiah(est.estimatedTotal),
-                      style: const TextStyle(
-                        color: AppColors.primaryDark,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.4,
+                    if (est.isModelLoading)
+                      const Text(
+                        'Memuat & mengevaluasi data...',
+                        style: TextStyle(
+                          color: AppColors.teal,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      )
+                    else if (est.hasMlPrediction)
+                      Text(
+                        AppFormatters.rupiah(est.estimatedTotal!),
+                        style: const TextStyle(
+                          color: AppColors.primaryDark,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
+                        ),
+                      )
+                    else
+                      Text(
+                        est.modelStatus == CostModelStatus.trainingFailed
+                            ? 'Training model gagal'
+                            : 'Estimasi ML belum tersedia',
+                        style: TextStyle(
+                          color: statusColor,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
+              const SizedBox(width: 12),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -133,7 +174,16 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  if (diff.abs() >= 500)
+                  if (est.discountAmount > 0)
+                    Text(
+                      'Net: ${AppFormatters.rupiah(est.netStandardTotal)}',
+                      style: const TextStyle(
+                        color: AppColors.emerald,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  if (diff != null && diff.abs() >= 500)
                     Text(
                       '${diff < 0 ? '-' : '+'}${AppFormatters.rupiah(diff.abs())}',
                       style: TextStyle(
@@ -146,6 +196,41 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
               ),
             ],
           ),
+          if (est.hasMlPrediction) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.emeraldSoft.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Evaluasi Data Uji (${est.trainingSamples} train / ${est.testingSamples} test dari ${est.totalValidSamples} transaksi valid)',
+                    style: const TextStyle(
+                      color: AppColors.primaryDark,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'MAE: ${est.mae != null ? AppFormatters.rupiah(est.mae!) : '-'} • '
+                    'RMSE: ${est.rmse != null ? AppFormatters.rupiah(est.rmse!) : '-'} • '
+                    'R²: ${est.r2 != null ? est.r2!.toStringAsFixed(3) : 'N/A'}',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (est.contributions.isNotEmpty) ...[
             const SizedBox(height: 10),
             InkWell(
@@ -155,9 +240,11 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
                   children: [
-                    const Text(
-                      'Lihat fitur & interaksi model',
-                      style: TextStyle(
+                    Text(
+                      est.hasMlPrediction
+                          ? 'Lihat fitur & kontribusi model'
+                          : 'Lihat fitur input saat ini',
+                      style: const TextStyle(
                         color: AppColors.emerald,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -192,11 +279,15 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
                         ),
                       ),
                       Text(
-                        '${item.contribution >= 0 ? '+' : '-'}${AppFormatters.rupiah(item.contribution.abs())}',
+                        item.contribution == null
+                            ? 'Belum terlatih'
+                            : '${item.contribution! >= 0 ? '+' : '-'}${AppFormatters.rupiah(item.contribution!.abs())}',
                         style: TextStyle(
-                          color: item.contribution >= 0
-                              ? AppColors.textPrimary
-                              : AppColors.emerald,
+                          color: item.contribution == null
+                              ? AppColors.textMuted
+                              : (item.contribution! >= 0
+                                    ? AppColors.textPrimary
+                                    : AppColors.emerald),
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -211,16 +302,18 @@ class _RidgeEstimatorCardState extends State<RidgeEstimatorCard> {
             width: double.infinity,
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: AppColors.warningSoft.withValues(alpha: 0.7),
+              color: est.hasMlPrediction
+                  ? AppColors.surfaceMuted
+                  : AppColors.warningSoft.withValues(alpha: 0.7),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
+                Icon(
                   Icons.info_outline_rounded,
                   size: 15,
-                  color: AppColors.warning,
+                  color: statusColor,
                 ),
                 const SizedBox(width: 7),
                 Expanded(

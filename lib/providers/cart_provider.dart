@@ -52,38 +52,18 @@ class CartProvider extends ChangeNotifier {
     return false;
   }
 
-  CostEstimationResult? get cartRidgeEstimation {
+  CostEstimationResult? get cartRidgeEstimation => buildCartRidgeEstimation();
+
+  CostEstimationResult? buildCartRidgeEstimation({
+    RidgeTrainingReport? trainingReport,
+    bool isModelLoading = false,
+  }) {
     if (_items.isEmpty) return null;
-
-    double totalEstimated = 0;
-    double totalStandard = 0;
-    int maxDuration = 1;
-    int totalQty = 0;
-    bool hasPackage = false;
-
-    for (final item in _items) {
-      final res = _ridgeService.estimate(
-        durationDays: item.durationDays,
-        quantity: item.quantity,
-        pricePerDay: item.product.pricePerDay,
-        isPackage: item.product.isPackage,
-      );
-      totalEstimated += res.estimatedTotal;
-      totalStandard += res.standardTotal;
-      if (item.durationDays > maxDuration) maxDuration = item.durationDays;
-      totalQty += item.quantity;
-      if (item.product.isPackage) hasPackage = true;
-    }
-
-    final avgPricePerDay = totalQty > 0 ? subtotal / (maxDuration * totalQty) : 0.0;
-    return CostEstimationResult(
-      estimatedTotal: totalEstimated,
-      standardTotal: totalStandard,
-      durationDays: maxDuration,
-      quantity: totalQty,
-      pricePerDay: avgPricePerDay,
-      isPackage: hasPackage,
-      contributions: const [],
+    return _ridgeService.estimateCart(
+      items: _items,
+      discountAmount: discount,
+      trainingReport: trainingReport,
+      isModelLoading: isModelLoading,
     );
   }
 

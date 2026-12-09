@@ -4,6 +4,7 @@ import '../constants/app_colors.dart';
 import '../constants/app_formatters.dart';
 import '../models/cart_item.dart';
 import '../providers/cart_provider.dart';
+import '../providers/cost_model_provider.dart';
 import '../widgets/product_card.dart';
 import '../widgets/ridge_estimator_card.dart';
 import 'checkout_screen.dart';
@@ -55,7 +56,11 @@ class _CartScreenState extends State<CartScreen> {
   @override
   Widget build(BuildContext context) {
     final cart = context.watch<CartProvider>();
-    final estimation = cart.cartRidgeEstimation;
+    final costModel = CostModelProvider.maybeWatch(context);
+    final estimation = cart.buildCartRidgeEstimation(
+      trainingReport: costModel?.report,
+      isModelLoading: costModel?.isLoading ?? false,
+    );
 
     return Scaffold(
       appBar: AppBar(

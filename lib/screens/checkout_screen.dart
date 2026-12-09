@@ -7,6 +7,7 @@ import '../constants/supabase_config.dart';
 import '../models/order.dart';
 import '../providers/auth_provider.dart';
 import '../providers/cart_provider.dart';
+import '../providers/cost_model_provider.dart';
 import '../providers/order_provider.dart';
 import '../widgets/ridge_estimator_card.dart';
 import 'login_screen.dart';
@@ -128,8 +129,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
       setState(() => _submitting = true);
 
-      // 3. Ambil estimasi biaya.
-      final estimation = cart.cartRidgeEstimation;
+      // 3. Ambil estimasi biaya (ML hanya tersedia jika sudah terlatih data nyata).
+      final costModel = CostModelProvider.maybeRead(context);
+      final estimation = cart.buildCartRidgeEstimation(
+        trainingReport: costModel?.report,
+        isModelLoading: costModel?.isLoading ?? false,
+      );
 
       // 4. Simpan pesanan melalui OrderProvider (status pembayaran tetap pending).
       final order = await context.read<OrderProvider>().placeOrder(
@@ -236,7 +241,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   @override
   Widget build(BuildContext context) {
     final cart = context.watch<CartProvider>();
-    final estimation = cart.cartRidgeEstimation;
+    final costModel = CostModelProvider.maybeWatch(context);
+    final estimation = cart.buildCartRidgeEstimation(
+      trainingReport: costModel?.report,
+      isModelLoading: costModel?.isLoading ?? false,
+    );
 
     return Scaffold(
       appBar: AppBar(

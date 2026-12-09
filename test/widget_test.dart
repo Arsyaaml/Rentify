@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter_application_1/main.dart';
+import 'package:flutter_application_1/models/cost_estimation.dart';
 import 'package:flutter_application_1/models/order.dart';
 import 'package:flutter_application_1/models/product.dart';
 import 'package:flutter_application_1/providers/auth_provider.dart';
@@ -287,7 +288,7 @@ void main() {
     expect(ResponsiveProductGridSpec.fromWidth(1120).crossAxisCount, 4);
   });
 
-  test('RidgeRegressionService estimates cost and marks baseline status', () {
+  test('RidgeRegressionService reports insufficientData without hardcoded estimates', () {
     const service = RidgeRegressionService();
     final standard = service.estimate(
       durationDays: 2,
@@ -295,16 +296,11 @@ void main() {
       pricePerDay: 50000,
       isPackage: false,
     );
-    final package = service.estimate(
-      durationDays: 2,
-      quantity: 1,
-      pricePerDay: 50000,
-      isPackage: true,
-    );
 
+    expect(standard.modelStatus, CostModelStatus.insufficientData);
     expect(standard.isValidatedWithRealData, isFalse);
-    expect(standard.contributions.length, 5);
-    expect(standard.estimatedTotal, greaterThan(0));
-    expect(package.estimatedTotal, lessThan(standard.estimatedTotal));
+    expect(standard.estimatedTotal, isNull);
+    expect(standard.standardTotal, 100000);
+    expect(standard.contributions.length, 6);
   });
 }
