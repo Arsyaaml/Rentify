@@ -209,12 +209,19 @@ class RentalOrder {
     this.discount = 0,
     this.paymentStatus = PaymentStatus.pending,
     this.estimatedRidgeCost,
-    this.pickupMethod = 'Ambil di Basecamp Rentify',
+    this.pickupMethod = 'Ambil di Basecamp',
     this.paymentMethod = 'QRIS',
+    this.recipientName,
+    this.recipientPhone,
+    this.deliveryAddress,
+    this.deliveryLandmark,
     this.paymentProofPath,
     this.paymentReference,
     this.notes,
   });
+
+  static const String basecampLocationInfo =
+      'Basecamp Rentify Outdoor — Jl. Kaliurang KM 10, Sleman, Yogyakarta (Buka 07.00 – 21.00 WIB)';
 
   final String id;
   final String orderCode;
@@ -231,6 +238,10 @@ class RentalOrder {
   final List<RentalOrderItem> items;
   final String pickupMethod;
   final String paymentMethod;
+  final String? recipientName;
+  final String? recipientPhone;
+  final String? deliveryAddress;
+  final String? deliveryLandmark;
   final String? paymentProofPath;
   final String? paymentReference;
   final String? notes;
@@ -238,6 +249,12 @@ class RentalOrder {
   double get effectiveSubtotal => subtotal ?? (totalPrice + discount);
 
   bool get isQris => paymentMethod.toLowerCase().contains('qris');
+
+  bool get isLocalCourierDelivery =>
+      pickupMethod.toLowerCase().contains('kurir');
+
+  bool get canBeCancelled =>
+      status == RentalStatus.pending && paymentStatus != PaymentStatus.paid;
 
   bool get canUploadPaymentProof =>
       isQris &&
@@ -287,6 +304,10 @@ class RentalOrder {
       items: items,
       pickupMethod: pickupMethod,
       paymentMethod: paymentMethod,
+      recipientName: recipientName,
+      recipientPhone: recipientPhone,
+      deliveryAddress: deliveryAddress,
+      deliveryLandmark: deliveryLandmark,
       paymentProofPath: paymentProofPath ?? this.paymentProofPath,
       paymentReference: paymentReference,
       notes: notes,
@@ -309,6 +330,10 @@ class RentalOrder {
       'created_at': createdAt.toIso8601String(),
       'pickup_method': pickupMethod,
       'payment_method': paymentMethod,
+      'recipient_name': recipientName,
+      'recipient_phone': recipientPhone,
+      'delivery_address': deliveryAddress,
+      'delivery_landmark': deliveryLandmark,
       'payment_proof_path': paymentProofPath,
       'payment_reference': paymentReference,
       'notes': notes,
@@ -367,8 +392,12 @@ class RentalOrder {
           DateTime.now(),
       items: itemsList,
       pickupMethod:
-          (json['pickup_method'] ?? 'Ambil di Basecamp Rentify').toString(),
+          (json['pickup_method'] ?? 'Ambil di Basecamp').toString(),
       paymentMethod: (json['payment_method'] ?? 'QRIS').toString(),
+      recipientName: json['recipient_name']?.toString(),
+      recipientPhone: json['recipient_phone']?.toString(),
+      deliveryAddress: json['delivery_address']?.toString(),
+      deliveryLandmark: json['delivery_landmark']?.toString(),
       paymentProofPath: json['payment_proof_path']?.toString(),
       paymentReference: json['payment_reference']?.toString(),
       notes: json['notes']?.toString(),

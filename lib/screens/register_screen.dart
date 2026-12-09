@@ -147,9 +147,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   controller: _phoneCtrl,
                   keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(
-                    labelText: 'No. WhatsApp (Opsional)',
+                    labelText: 'Nomor HP / WhatsApp',
+                    hintText: '08xxxxxxxxxx',
                     prefixIcon: Icon(Icons.phone_outlined),
                   ),
+                  validator: (v) {
+                    final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                    if (digits.length < 9) {
+                      return 'Masukkan nomor HP aktif minimal 9 digit';
+                    }
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 12),
                 TextFormField(

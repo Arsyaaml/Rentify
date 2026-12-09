@@ -310,9 +310,24 @@ class AuthService {
           .maybeSingle();
 
       if (existing != null) {
+        final existingPhone = (existing['phone'] ?? '').toString().trim();
+        final metaPhone = (phone ?? meta['phone'] ?? '').toString().trim();
+        if (existingPhone.isEmpty && metaPhone.isNotEmpty) {
+          try {
+            await client
+                .from(SupabaseConfig.profilesTable)
+                .update({'phone': metaPhone})
+                .eq('id', user.id);
+          } catch (e) {
+            debugPrint('[Rentify] Sync phone fallback: $e');
+          }
+        }
+
         return UserProfile.fromJson({
           ...existing,
           'email': user.email ?? existing['email'] ?? '',
+          if (existingPhone.isEmpty && metaPhone.isNotEmpty)
+            'phone': metaPhone,
         });
       }
 

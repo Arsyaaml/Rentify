@@ -51,10 +51,36 @@ class OrderService {
     required double estimatedRidgeCost,
     required String pickupMethod,
     required String paymentMethod,
+    String? recipientName,
+    String? recipientPhone,
+    String? deliveryAddress,
+    String? deliveryLandmark,
     String? notes,
   }) async {
     if (items.isEmpty) {
       throw Exception('Keranjang masih kosong.');
+    }
+
+    final isCourier = pickupMethod.toLowerCase().contains('kurir');
+    final cleanRecipientName = recipientName?.trim();
+    final cleanRecipientPhone = recipientPhone?.trim();
+    final cleanDeliveryAddress = deliveryAddress?.trim();
+    final cleanDeliveryLandmark = deliveryLandmark?.trim();
+
+    if (isCourier) {
+      if (cleanRecipientName == null || cleanRecipientName.isEmpty) {
+        throw Exception('Nama penerima wajib diisi untuk pengantaran kurir.');
+      }
+      final phoneDigits = (cleanRecipientPhone ?? '').replaceAll(
+        RegExp(r'\D'),
+        '',
+      );
+      if (phoneDigits.length < 9) {
+        throw Exception('Nomor HP aktif wajib diisi untuk pengantaran kurir.');
+      }
+      if (cleanDeliveryAddress == null || cleanDeliveryAddress.isEmpty) {
+        throw Exception('Alamat lengkap wajib diisi untuk pengantaran kurir.');
+      }
     }
 
     final start = items
@@ -98,6 +124,14 @@ class OrderService {
         end: endDay,
         pickupMethod: pickupMethod,
         paymentMethod: paymentMethod,
+        recipientName: isCourier ? cleanRecipientName : null,
+        recipientPhone: isCourier ? cleanRecipientPhone : null,
+        deliveryAddress: isCourier ? cleanDeliveryAddress : null,
+        deliveryLandmark: isCourier &&
+                cleanDeliveryLandmark != null &&
+                cleanDeliveryLandmark.isNotEmpty
+            ? cleanDeliveryLandmark
+            : null,
         notes: notes,
       );
       await _saveLocalOrder(localOrder);
@@ -131,6 +165,14 @@ class OrderService {
             'rental_days': rentalDays,
             'pickup_method': pickupMethod,
             'payment_method': paymentMethod,
+            'recipient_name': isCourier ? cleanRecipientName : null,
+            'recipient_phone': isCourier ? cleanRecipientPhone : null,
+            'delivery_address': isCourier ? cleanDeliveryAddress : null,
+            'delivery_landmark': isCourier &&
+                    cleanDeliveryLandmark != null &&
+                    cleanDeliveryLandmark.isNotEmpty
+                ? cleanDeliveryLandmark
+                : null,
             'notes': notes,
           })
           .select()
@@ -172,6 +214,14 @@ class OrderService {
         createdAt: now,
         pickupMethod: pickupMethod,
         paymentMethod: paymentMethod,
+        recipientName: isCourier ? cleanRecipientName : null,
+        recipientPhone: isCourier ? cleanRecipientPhone : null,
+        deliveryAddress: isCourier ? cleanDeliveryAddress : null,
+        deliveryLandmark: isCourier &&
+                cleanDeliveryLandmark != null &&
+                cleanDeliveryLandmark.isNotEmpty
+            ? cleanDeliveryLandmark
+            : null,
         notes: notes,
         items: items.map((item) {
           return RentalOrderItem(
@@ -346,21 +396,78 @@ class OrderService {
     final client = SupabaseService.clientOrNull;
 
     if (client == null || orderId.startsWith('local-')) {
+      final orders = await _loadLocalOrders(userId);
+      final idx = orders.indexWhere((o) => o.id == orderId);
+      if (idx < 0) {
+        throw Exception('Pesanan tidak ditemukan.');
+      }
+      final target = orders[idx];
+      if (target.userId != userId) {
+        throw Exception(
+          'Pesanan tidak ditemukan atau Anda tidak memiliki akses untuk membatalkannya.',
+        );
+      }
+      if (target.paymentStatus == PaymentStatus.paid) {
+        throw Exception('Pesanan yang sudah dibayar tidak dapat dibatalkan.');
+      }
+      if (!target.status.canCancel) {
+        throw Exception(
+          'Pesanan dengan status "${target.status.label}" tidak dapat dibatalkan.',
+        );
+      }
       await _updateLocalOrderStatus(orderId, RentalStatus.cancelled);
       return;
     }
 
     final authUserId = client.auth.currentUser?.id;
     if (authUserId == null || authUserId.isEmpty) {
-      throw Exception('Sesi login tidak valid.');
+      throw Exception('Sesi login tidak valid. Silakan login kembali.');
     }
 
-    await client
+    final existing = await client
+        .from(SupabaseConfig.ordersTable)
+        .select('id, base44_user_id, order_status, payment_status')
+        .eq('id', orderId)
+        .eq('base44_user_id', authUserId)
+        .maybeSingle();
+
+    if (existing == null) {
+      throw Exception(
+        'Pesanan tidak ditemukan atau Anda tidak memiliki akses untuk membatalkannya.',
+      );
+    }
+
+    final currentStatus = RentalStatusX.fromString(
+      existing['order_status']?.toString(),
+    );
+    final currentPayment = PaymentStatusX.fromString(
+      existing['payment_status']?.toString(),
+    );
+
+    if (currentPayment == PaymentStatus.paid) {
+      throw Exception('Pesanan yang sudah dibayar tidak dapat dibatalkan.');
+    }
+    if (!currentStatus.canCancel) {
+      throw Exception(
+        'Pesanan dengan status "${currentStatus.label}" tidak dapat dibatalkan.',
+      );
+    }
+
+    final updated = await client
         .from(SupabaseConfig.ordersTable)
         .update({'order_status': RentalStatus.cancelled.dbValue})
         .eq('id', orderId)
         .eq('base44_user_id', authUserId)
-        .eq('order_status', RentalStatus.pending.dbValue);
+        .eq('order_status', RentalStatus.pending.dbValue)
+        .neq('payment_status', PaymentStatus.paid.dbValue)
+        .select('id, order_status')
+        .maybeSingle();
+
+    if (updated == null) {
+      throw Exception(
+        'Gagal memperbarui status pesanan di database. Pastikan policy RLS UPDATE pada tabel orders mengizinkan pemilik pesanan membatalkan pesanan pending.',
+      );
+    }
   }
 
   String _safeImageExtension(String fileName) {
@@ -401,6 +508,10 @@ class OrderService {
     required DateTime end,
     required String pickupMethod,
     required String paymentMethod,
+    String? recipientName,
+    String? recipientPhone,
+    String? deliveryAddress,
+    String? deliveryLandmark,
     String? notes,
   }) {
     return RentalOrder(
@@ -418,6 +529,10 @@ class OrderService {
       createdAt: DateTime.now(),
       pickupMethod: pickupMethod,
       paymentMethod: paymentMethod,
+      recipientName: recipientName,
+      recipientPhone: recipientPhone,
+      deliveryAddress: deliveryAddress,
+      deliveryLandmark: deliveryLandmark,
       notes: notes,
       items: items.map((item) {
         return RentalOrderItem(

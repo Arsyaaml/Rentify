@@ -4,19 +4,120 @@ import '../constants/app_colors.dart';
 import '../constants/app_formatters.dart';
 import '../models/order.dart';
 import '../providers/auth_provider.dart';
+import '../providers/catalog_provider.dart';
 import '../providers/order_provider.dart';
 import 'qris_payment_screen.dart';
 
-class OrderDetailScreen extends StatelessWidget {
+class OrderDetailScreen extends StatefulWidget {
   const OrderDetailScreen({super.key, required this.orderId});
 
   final String orderId;
 
   @override
+  State<OrderDetailScreen> createState() => _OrderDetailScreenState();
+}
+
+class _OrderDetailScreenState extends State<OrderDetailScreen> {
+  bool _returning = false;
+
+  Future<void> _confirmAndCancel(RentalOrder order) async {
+    final ordersProvider = context.read<OrderProvider>();
+    if (ordersProvider.isCancelling) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Batalkan Pesanan?',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          'Apakah Anda yakin ingin membatalkan pesanan ${order.orderCode}? '
+          'Tindakan ini tidak dapat dibatalkan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Tidak'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            child: const Text('Ya, Batalkan'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final auth = context.read<AuthProvider>();
+    final catalog = context.read<CatalogProvider>();
+
+    try {
+      await ordersProvider.cancelOrder(
+        order.id,
+        userId: auth.currentUserId,
+      );
+      await catalog.loadProducts();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Pesanan ${order.orderCode} berhasil dibatalkan.'),
+          backgroundColor: AppColors.emerald,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Gagal membatalkan pesanan: ${e.toString().replaceFirst('Exception: ', '')}',
+          ),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleMarkReturned(RentalOrder order) async {
+    if (_returning) return;
+    setState(() => _returning = true);
+    final auth = context.read<AuthProvider>();
+    final ordersProvider = context.read<OrderProvider>();
+
+    try {
+      await ordersProvider.markOrderReturned(
+        order.id,
+        userId: auth.currentUserId,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pengembalian diajukan. Menunggu verifikasi admin.'),
+          backgroundColor: AppColors.emerald,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Gagal mengajukan pengembalian: ${e.toString().replaceFirst('Exception: ', '')}',
+          ),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _returning = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ordersProvider = context.watch<OrderProvider>();
-    final auth = context.watch<AuthProvider>();
-    final matching = ordersProvider.orders.where((o) => o.id == orderId);
+    final matching = ordersProvider.orders.where((o) => o.id == widget.orderId);
     if (matching.isEmpty) {
       return Scaffold(
         appBar: AppBar(title: const Text('Detail Pesanan')),
@@ -107,6 +208,82 @@ class OrderDetailScreen extends StatelessWidget {
                 if (order.notes != null && order.notes!.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   _MetaRow(label: 'Catatan', value: order.notes!),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      order.isLocalCourierDelivery
+                          ? Icons.local_shipping_outlined
+                          : Icons.storefront_rounded,
+                      size: 18,
+                      color: AppColors.teal,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      order.isLocalCourierDelivery
+                          ? 'Informasi Pengantaran Kurir Lokal'
+                          : 'Informasi Pengambilan Basecamp',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (order.isLocalCourierDelivery) ...[
+                  _MetaRow(
+                    label: 'Penerima',
+                    value: (order.recipientName?.isNotEmpty ?? false)
+                        ? order.recipientName!
+                        : '-',
+                  ),
+                  const SizedBox(height: 6),
+                  _MetaRow(
+                    label: 'Nomor HP',
+                    value: (order.recipientPhone?.isNotEmpty ?? false)
+                        ? order.recipientPhone!
+                        : '-',
+                  ),
+                  const SizedBox(height: 6),
+                  _MetaRow(
+                    label: 'Alamat',
+                    value: (order.deliveryAddress?.isNotEmpty ?? false)
+                        ? order.deliveryAddress!
+                        : '-',
+                  ),
+                  if (order.deliveryLandmark != null &&
+                      order.deliveryLandmark!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    _MetaRow(
+                      label: 'Patokan',
+                      value: order.deliveryLandmark!.trim(),
+                    ),
+                  ],
+                ] else ...[
+                  const Text(
+                    RentalOrder.basecampLocationInfo,
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -277,47 +454,44 @@ class OrderDetailScreen extends StatelessWidget {
             SizedBox(
               height: 48,
               child: FilledButton.icon(
-                onPressed: () async {
-                  await ordersProvider.markOrderReturned(
-                    order.id,
-                    userId: auth.currentUserId,
-                  );
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Pengembalian diajukan. Menunggu verifikasi admin.',
+                onPressed: _returning
+                    ? null
+                    : () => _handleMarkReturned(order),
+                icon: _returning
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
                         ),
-                      ),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.assignment_return_outlined),
+                      )
+                    : const Icon(Icons.assignment_return_outlined),
                 label: const Text('Ajukan Pengembalian Alat'),
               ),
             ),
-          if (order.status.canCancel &&
-              order.paymentStatus == PaymentStatus.pending) ...[
+          if (order.canBeCancelled) ...[
             const SizedBox(height: 10),
             SizedBox(
               height: 48,
               child: OutlinedButton(
-                onPressed: () async {
-                  await ordersProvider.cancelOrder(
-                    order.id,
-                    userId: auth.currentUserId,
-                  );
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Pesanan dibatalkan.')),
-                    );
-                  }
-                },
+                onPressed: ordersProvider.isCancelling
+                    ? null
+                    : () => _confirmAndCancel(order),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.danger,
                   side: const BorderSide(color: AppColors.danger),
                 ),
-                child: const Text('Batalkan Pesanan'),
+                child: ordersProvider.isCancelling
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.danger,
+                        ),
+                      )
+                    : const Text('Batalkan Pesanan'),
               ),
             ),
           ],

@@ -12,12 +12,14 @@ class OrderProvider extends ChangeNotifier {
   bool _isLoading = false;
   bool _isSubmitting = false;
   bool _isUploadingProof = false;
+  bool _isCancelling = false;
   String? _error;
 
   List<RentalOrder> get orders => List.unmodifiable(_orders);
   bool get isLoading => _isLoading;
   bool get isSubmitting => _isSubmitting;
   bool get isUploadingProof => _isUploadingProof;
+  bool get isCancelling => _isCancelling;
   String? get error => _error;
 
   List<RentalOrder> get activeOrders =>
@@ -54,6 +56,10 @@ class OrderProvider extends ChangeNotifier {
     required double estimatedRidgeCost,
     required String pickupMethod,
     required String paymentMethod,
+    String? recipientName,
+    String? recipientPhone,
+    String? deliveryAddress,
+    String? deliveryLandmark,
     String? notes,
   }) async {
     if (_isSubmitting) {
@@ -74,6 +80,10 @@ class OrderProvider extends ChangeNotifier {
         estimatedRidgeCost: estimatedRidgeCost,
         pickupMethod: pickupMethod,
         paymentMethod: paymentMethod,
+        recipientName: recipientName,
+        recipientPhone: recipientPhone,
+        deliveryAddress: deliveryAddress,
+        deliveryLandmark: deliveryLandmark,
         notes: notes,
       );
       _orders = [order, ..._orders];
@@ -147,13 +157,25 @@ class OrderProvider extends ChangeNotifier {
   }
 
   Future<void> cancelOrder(String orderId, {required String userId}) async {
-    await _orderService.cancelOrder(orderId, userId: userId);
-    _orders = _orders
-        .map(
-          (o) =>
-              o.id == orderId ? o.copyWith(status: RentalStatus.cancelled) : o,
-        )
-        .toList();
+    if (_isCancelling) return;
+
+    _isCancelling = true;
+    _error = null;
     notifyListeners();
+    try {
+      await _orderService.cancelOrder(orderId, userId: userId);
+      _orders = _orders
+          .map(
+            (o) =>
+                o.id == orderId ? o.copyWith(status: RentalStatus.cancelled) : o,
+          )
+          .toList();
+    } catch (e) {
+      _error = e.toString().replaceFirst('Exception: ', '');
+      rethrow;
+    } finally {
+      _isCancelling = false;
+      notifyListeners();
+    }
   }
 }

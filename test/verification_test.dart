@@ -10,9 +10,13 @@ import 'package:flutter_application_1/main.dart';
 import 'package:flutter_application_1/models/order.dart';
 import 'package:flutter_application_1/providers/auth_provider.dart';
 import 'package:flutter_application_1/providers/cart_provider.dart';
+import 'package:flutter_application_1/providers/catalog_provider.dart';
 import 'package:flutter_application_1/providers/order_provider.dart';
+import 'package:flutter_application_1/screens/checkout_screen.dart';
 import 'package:flutter_application_1/screens/login_screen.dart';
+import 'package:flutter_application_1/screens/order_detail_screen.dart';
 import 'package:flutter_application_1/screens/qris_payment_screen.dart';
+import 'package:flutter_application_1/screens/register_screen.dart';
 import 'package:flutter_application_1/screens/reset_password_screen.dart';
 import 'package:flutter_application_1/services/order_service.dart';
 import 'package:flutter_application_1/services/product_service.dart';
@@ -29,6 +33,10 @@ class _FailingOrderService extends OrderService {
     required String pickupMethod,
     required String paymentMethod,
     String? notes,
+    String? recipientName,
+    String? recipientPhone,
+    String? deliveryAddress,
+    String? deliveryLandmark,
   }) async {
     throw Exception('Simulasi kegagalan koneksi database');
   }
@@ -46,6 +54,10 @@ class _SlowOrderService extends OrderService {
     required String pickupMethod,
     required String paymentMethod,
     String? notes,
+    String? recipientName,
+    String? recipientPhone,
+    String? deliveryAddress,
+    String? deliveryLandmark,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 120));
     return super.createOrder(
@@ -58,6 +70,10 @@ class _SlowOrderService extends OrderService {
       pickupMethod: pickupMethod,
       paymentMethod: paymentMethod,
       notes: notes,
+      recipientName: recipientName,
+      recipientPhone: recipientPhone,
+      deliveryAddress: deliveryAddress,
+      deliveryLandmark: deliveryLandmark,
     );
   }
 }
@@ -257,7 +273,7 @@ void main() {
     expect(find.text('Menunggu Konfirmasi'), findsOneWidget);
     expect(find.text('Menunggu Pembayaran'), findsOneWidget);
 
-    // Batalkan pesanan yang masih pending & unpaid
+    // Batalkan pesanan yang masih pending & unpaid melalui dialog konfirmasi
     ScaffoldMessenger.of(
       tester.element(find.byType(Scaffold).last),
     ).clearSnackBars();
@@ -265,10 +281,30 @@ void main() {
     await tester.drag(find.byType(ListView).last, const Offset(0, -300));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Batalkan Pesanan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Batalkan Pesanan?'), findsOneWidget);
+    await tester.tap(find.text('Ya, Batalkan'));
     for (int i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.text('Dibatalkan'), findsOneWidget);
+  });
+
+  test('Paid or completed orders cannot be cancelled', () async {
+    final provider = OrderProvider();
+    await provider.loadOrders('local-user');
+
+    // local-ord-1 berstatus rented & paid -> harus ditolak
+    await expectLater(
+      () => provider.cancelOrder('local-ord-1', userId: 'local-user'),
+      throwsException,
+    );
+
+    // local-ord-2 berstatus confirmed -> harus ditolak
+    await expectLater(
+      () => provider.cancelOrder('local-ord-2', userId: 'local-user'),
+      throwsException,
+    );
   });
 
   testWidgets('QRIS asset decodes and proof upload sets waiting_verification (never paid)', (
@@ -299,7 +335,7 @@ void main() {
       discount: cart.discount,
       totalPrice: cart.totalAmount,
       estimatedRidgeCost: cart.totalAmount,
-      pickupMethod: 'Ambil di Basecamp Rentify',
+      pickupMethod: 'Ambil di Basecamp',
       paymentMethod: 'QRIS',
     );
     expect(created.paymentStatus, PaymentStatus.pending);
@@ -337,7 +373,7 @@ void main() {
         discount: cart.discount,
         totalPrice: cart.totalAmount,
         estimatedRidgeCost: cart.totalAmount,
-        pickupMethod: 'Ambil di Basecamp Rentify',
+        pickupMethod: 'Ambil di Basecamp',
         paymentMethod: 'QRIS',
       ),
       throwsException,
@@ -353,7 +389,7 @@ void main() {
       discount: cart.discount,
       totalPrice: cart.totalAmount,
       estimatedRidgeCost: cart.totalAmount,
-      pickupMethod: 'Ambil di Basecamp Rentify',
+      pickupMethod: 'Ambil di Basecamp',
       paymentMethod: 'QRIS',
     );
 
@@ -365,7 +401,7 @@ void main() {
         discount: cart.discount,
         totalPrice: cart.totalAmount,
         estimatedRidgeCost: cart.totalAmount,
-        pickupMethod: 'Ambil di Basecamp Rentify',
+        pickupMethod: 'Ambil di Basecamp',
         paymentMethod: 'QRIS',
       ),
       throwsException,
@@ -389,5 +425,162 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Masuk'), findsWidgets);
+  });
+
+  testWidgets('RegisterScreen requires valid phone number', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      ChangeNotifierProvider(
+        create: (_) => AuthProvider(),
+        child: const MaterialApp(home: RegisterScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'Budi Santoso');
+    await tester.enterText(find.byType(TextFormField).at(2), 'budi@rentify.test');
+    await tester.enterText(find.byType(TextFormField).at(3), 'password123');
+    await tester.enterText(find.byType(TextFormField).at(4), 'password123');
+    await tester.ensureVisible(find.text('Daftar Sekarang'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Daftar Sekarang'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Masukkan nomor HP aktif minimal 9 digit'), findsOneWidget);
+  });
+
+  testWidgets('Checkout local courier delivery validates, prefills phone, saves & shows in OrderDetailScreen', (
+    WidgetTester tester,
+  ) async {
+    final auth = AuthProvider();
+    await auth.registerWithEmail(
+      email: 'kurir@rentify.test',
+      password: 'password123',
+      fullName: 'Siti Pendaki',
+      phone: '081299988877',
+    );
+    final cart = CartProvider();
+    cart.addToCart(
+      product: ProductService.fallbackProducts.first,
+      quantity: 1,
+      startDate: DateTime(2026, 12, 10),
+      endDate: DateTime(2026, 12, 12),
+    );
+    final orders = OrderProvider();
+    final catalog = CatalogProvider();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: auth),
+          ChangeNotifierProvider<CartProvider>.value(value: cart),
+          ChangeNotifierProvider<OrderProvider>.value(value: orders),
+          ChangeNotifierProvider<CatalogProvider>.value(value: catalog),
+        ],
+        child: const MaterialApp(home: CheckoutScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Default: Ambil di Basecamp -> tampil info basecamp, tidak butuh alamat
+    await tester.scrollUntilVisible(
+      find.text('Lokasi Pengambilan Basecamp'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Lokasi Pengambilan Basecamp'), findsOneWidget);
+
+    // Pindah ke Diantar Kurir Lokal -> form muncul & nomor HP ter-prefill
+    await tester.tap(find.text('Diantar Kurir Lokal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Data Penerima Kurir Lokal'), findsOneWidget);
+    expect(find.text('081299988877'), findsOneWidget);
+
+    // Submit tanpa alamat -> ditolak & keranjang tetap terisi
+    await tester.tap(find.textContaining('Buat Pesanan'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alamat lengkap wajib diisi'), findsOneWidget);
+    expect(cart.isEmpty, isFalse);
+
+    // Isi alamat dan patokan -> berhasil buat pesanan
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextFormField, 'Alamat lengkap'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Alamat lengkap'),
+      'Jl. Kaliurang KM 7 No. 12, Sleman',
+    );
+    await tester.enterText(
+      find.widgetWithText(
+        TextFormField,
+        'Patokan lokasi / detail tambahan (opsional)',
+      ),
+      'Rumah pagar hijau depan warung',
+    );
+    await tester.tap(find.textContaining('Buat Pesanan'));
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Pesanan Berhasil Dibuat!'), findsOneWidget);
+    expect(orders.orders.length, 1);
+    final created = orders.orders.first;
+    expect(created.pickupMethod, 'Diantar Kurir Lokal');
+    expect(created.recipientName, 'Siti Pendaki');
+    expect(created.recipientPhone, '081299988877');
+    expect(created.deliveryAddress, 'Jl. Kaliurang KM 7 No. 12, Sleman');
+    expect(created.deliveryLandmark, 'Rumah pagar hijau depan warung');
+
+    // Verifikasi tampilan di OrderDetailScreen
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AuthProvider>.value(value: auth),
+          ChangeNotifierProvider<CartProvider>.value(value: cart),
+          ChangeNotifierProvider<OrderProvider>.value(value: orders),
+          ChangeNotifierProvider<CatalogProvider>.value(value: catalog),
+        ],
+        child: MaterialApp(home: OrderDetailScreen(orderId: created.id)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Informasi Pengantaran Kurir Lokal'), findsOneWidget);
+    expect(find.text('Siti Pendaki'), findsOneWidget);
+    expect(find.text('081299988877'), findsOneWidget);
+    expect(find.text('Jl. Kaliurang KM 7 No. 12, Sleman'), findsOneWidget);
+    expect(find.text('Rumah pagar hijau depan warung'), findsOneWidget);
+  });
+
+  test('Non-owner cannot cancel order and cancel preserves payment_status', () async {
+    final orders = OrderProvider();
+    final cart = CartProvider();
+    cart.addToCart(
+      product: ProductService.fallbackProducts.first,
+      quantity: 1,
+      startDate: DateTime(2026, 12, 10),
+      endDate: DateTime(2026, 12, 12),
+    );
+    final created = await orders.placeOrder(
+      userId: 'owner-user',
+      items: cart.items,
+      subtotal: cart.subtotal,
+      discount: cart.discount,
+      totalPrice: cart.totalAmount,
+      estimatedRidgeCost: cart.totalAmount,
+      pickupMethod: 'Ambil di Basecamp',
+      paymentMethod: 'QRIS',
+    );
+
+    await expectLater(
+      () => orders.cancelOrder(created.id, userId: 'other-user'),
+      throwsException,
+    );
+
+    await orders.cancelOrder(created.id, userId: 'owner-user');
+    final cancelled = orders.orders.firstWhere((o) => o.id == created.id);
+    expect(cancelled.status, RentalStatus.cancelled);
+    expect(cancelled.paymentStatus, PaymentStatus.pending);
   });
 }

@@ -21,16 +21,22 @@ class CheckoutScreen extends StatefulWidget {
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  String _pickupMethod = 'Ambil di Basecamp Rentify';
+  String _pickupMethod = 'Ambil di Basecamp';
   String _paymentMethod = 'QRIS';
 
+  final GlobalKey<FormState> _recipientFormKey = GlobalKey<FormState>();
+  final TextEditingController _recipientNameCtrl = TextEditingController();
+  final TextEditingController _recipientPhoneCtrl = TextEditingController();
+  final TextEditingController _deliveryAddressCtrl = TextEditingController();
+  final TextEditingController _deliveryLandmarkCtrl = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
 
   bool _submitting = false;
+  bool _prefilledRecipient = false;
 
   static const _pickupOptions = [
-    'Ambil di Basecamp Rentify',
-    'Antar Kurir Lokal',
+    'Ambil di Basecamp',
+    'Diantar Kurir Lokal',
   ];
 
   static const _paymentOptions = [
@@ -38,8 +44,36 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     'Bayar di Tempat',
   ];
 
+  bool get _isLocalCourier => _pickupMethod == 'Diantar Kurir Lokal';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_prefilledRecipient) return;
+    final profile = context.read<AuthProvider>().profile;
+    if (profile != null) {
+      if (_recipientNameCtrl.text.isEmpty &&
+          profile.fullName.trim().isNotEmpty) {
+        _recipientNameCtrl.text = profile.fullName.trim();
+      }
+      if (_recipientPhoneCtrl.text.isEmpty &&
+          profile.phone.trim().isNotEmpty) {
+        _recipientPhoneCtrl.text = profile.phone.trim();
+      }
+      if (_deliveryAddressCtrl.text.isEmpty &&
+          profile.address.trim().isNotEmpty) {
+        _deliveryAddressCtrl.text = profile.address.trim();
+      }
+    }
+    _prefilledRecipient = true;
+  }
+
   @override
   void dispose() {
+    _recipientNameCtrl.dispose();
+    _recipientPhoneCtrl.dispose();
+    _deliveryAddressCtrl.dispose();
+    _deliveryLandmarkCtrl.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -76,6 +110,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         throw Exception('Keranjang masih kosong.');
       }
 
+      // 2b. Validasi data penerima jika diantar kurir lokal.
+      if (_isLocalCourier) {
+        final isValid = _recipientFormKey.currentState?.validate() ?? false;
+        if (!isValid) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Lengkapi nama penerima, nomor HP aktif, dan alamat lengkap terlebih dahulu.',
+              ),
+              backgroundColor: AppColors.danger,
+            ),
+          );
+          return;
+        }
+      }
+
       setState(() => _submitting = true);
 
       // 3. Ambil estimasi biaya.
@@ -94,6 +144,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         notes: _notesController.text.trim().isEmpty
             ? null
             : _notesController.text.trim(),
+        recipientName: _isLocalCourier ? _recipientNameCtrl.text.trim() : null,
+        recipientPhone:
+            _isLocalCourier ? _recipientPhoneCtrl.text.trim() : null,
+        deliveryAddress:
+            _isLocalCourier ? _deliveryAddressCtrl.text.trim() : null,
+        deliveryLandmark: _isLocalCourier &&
+                _deliveryLandmarkCtrl.text.trim().isNotEmpty
+            ? _deliveryLandmarkCtrl.text.trim()
+            : null,
       );
 
       // 5. Kosongkan keranjang HANYA setelah order berhasil tersimpan.
@@ -271,6 +330,161 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   : () => setState(() => _pickupMethod = opt),
             ),
           ),
+          const SizedBox(height: 8),
+          if (!_isLocalCourier)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.storefront_rounded,
+                    size: 18,
+                    color: AppColors.teal,
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Lokasi Pengambilan Basecamp',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                          ),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          RentalOrder.basecampLocationInfo,
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12,
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.teal.withValues(alpha: 0.45)),
+              ),
+              child: Form(
+                key: _recipientFormKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.local_shipping_outlined,
+                          size: 18,
+                          color: AppColors.teal,
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Data Penerima Kurir Lokal',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _recipientNameCtrl,
+                      enabled: !_submitting,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama penerima',
+                        hintText: 'Masukkan nama penerima',
+                        prefixIcon: Icon(Icons.person_outline_rounded),
+                      ),
+                      validator: (value) {
+                        if (value == null || value.trim().isEmpty) {
+                          return 'Nama penerima wajib diisi';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: _recipientPhoneCtrl,
+                      enabled: !_submitting,
+                      keyboardType: TextInputType.phone,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Nomor HP aktif',
+                        hintText: 'Contoh: 081234567890',
+                        prefixIcon: Icon(Icons.phone_outlined),
+                      ),
+                      validator: (value) {
+                        final raw = value?.trim() ?? '';
+                        if (raw.isEmpty) {
+                          return 'Nomor HP aktif wajib diisi';
+                        }
+                        final digits = raw.replaceAll(RegExp(r'\D'), '');
+                        if (digits.length < 9) {
+                          return 'Masukkan nomor HP minimal 9 digit';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: _deliveryAddressCtrl,
+                      enabled: !_submitting,
+                      maxLines: 3,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Alamat lengkap',
+                        hintText: 'Jalan, nomor rumah, RT/RW, kelurahan, kecamatan',
+                        prefixIcon: Icon(Icons.location_on_outlined),
+                        alignLabelWithHint: true,
+                      ),
+                      validator: (value) {
+                        final trimmed = value?.trim() ?? '';
+                        if (trimmed.isEmpty) {
+                          return 'Alamat lengkap wajib diisi';
+                        }
+                        if (trimmed.length < 6) {
+                          return 'Masukkan alamat pengantaran yang lebih lengkap';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: _deliveryLandmarkCtrl,
+                      enabled: !_submitting,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Patokan lokasi / detail tambahan (opsional)',
+                        hintText: 'Contoh: Rumah pagar hitam sebelah masjid',
+                        prefixIcon: Icon(Icons.signpost_outlined),
+                        alignLabelWithHint: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           const SizedBox(height: 14),
           const _SectionTitle('Metode Pembayaran'),
           const SizedBox(height: 8),
